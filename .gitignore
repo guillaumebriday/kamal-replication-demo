@@ -26,3 +26,10 @@
 # Ignore key files for decrypting credentials and more.
 /config/*.key
 
+
+# ~/.gitignore_global ignores vendor/, which would silently drop anything
+# `bin/importmap pin <pkg> --download` puts in vendor/javascript/ and break the build.
+# A parent directory cannot be un-ignored by a negation alone, hence the three lines.
+!vendor/
+vendor/*
+!vendor/javascript/

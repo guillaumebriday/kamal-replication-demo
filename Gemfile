@@ -9,6 +9,12 @@ gem "pg", "~> 1.1"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 5.0"
 
+# Hotwire. The demo page polls a Turbo Frame, so you can watch a row cross to the
+# standby without reloading. importmap-rails serves Turbo straight off propshaft:
+# no bundler, no node, nothing to build.
+gem "importmap-rails"
+gem "turbo-rails"
+
 # Use Active Model has_secure_password [https://guides.rubyonrails.org/active_model_basics.html#securepassword]
 # gem "bcrypt", "~> 3.1.7"
 

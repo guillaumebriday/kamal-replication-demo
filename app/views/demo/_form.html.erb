@@ -1,0 +1,4 @@
+<%= form_with url: pings_path, method: :post do |form| %>
+  <%= form.text_field :message, placeholder: "a message to write to the primary", autocomplete: "off" %>
+  <%= form.submit "Write a ping" %>
+<% end %>

@@ -38,3 +38,11 @@ input[type=submit] { padding: .5rem 1rem; border: 1px solid var(--border); borde
 
 .flash { padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .4rem; margin-bottom: 1.5rem; font-size: .9rem; }
 .flash.alert { border-color: #dc2626; }
+
+/* The polled panel: a timestamp in the heading so you can see it is alive, and the
+   selected role coloured the same way as the card it came from. */
+.tick { float: right; font: 400 .75rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; opacity: .45; }
+.role-reading { color: #16a34a; }
+.role-writing { color: #d97706; }
+
+turbo-frame { display: block; }

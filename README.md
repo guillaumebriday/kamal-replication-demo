@@ -7,10 +7,13 @@ these two posts:
 1. [How to set up a PostgreSQL primary-replica with Kamal and Rails](https://guillaumebriday.fr/how-to-set-up-a-postgresql-primary-replica-with-kamal-and-rails) → the `solo` destination
 2. [How to deploy Rails globally with Kamal and PostgreSQL replication](https://guillaumebriday.fr/how-to-deploy-rails-globally-with-kamal-and-postgresql-replication) → the `eu` + `us` destinations
 
-PostgreSQL only. No Devise, no Solid Queue/Cache/Cable, no background jobs, no
-JavaScript. One model, one controller, one page.
+PostgreSQL only. No Devise, no Solid Queue/Cache/Cable, no background jobs. One model,
+one controller, one page. The only JavaScript is Turbo, served over importmap: no
+bundler, no node, nothing to build.
 
-That page tells you, on every request:
+The page has a Turbo Frame that refreshes itself once a second, so the whole demo
+happens without a single page reload — you write a ping and watch it cross to the
+standby. It tells you, on every poll:
 
 - which region served it (`APP_REGION`)
 - the **IP and port of the PostgreSQL behind each Active Record role**, so you can
@@ -22,10 +25,15 @@ That page tells you, on every request:
 
 Plus two things you can trigger:
 
-- **Write a ping** → goes to the primary, appears on the standby a few ms later
+- **Write a ping** → submits over Turbo, goes to the primary, and shows up in the live
+  panel on the standby a few milliseconds later
 - **`/accidental-write`** → writes during a `GET`, which is what Devise's `trackable`,
-  counter caches and analytics gems do. Once the session is no longer pinned, it
-  raises `ActiveRecord::ReadOnlyError`, exactly as it will in your real app.
+  counter caches and analytics gems do. It raises `ActiveRecord::ReadOnlyError`,
+  exactly as it will in your real app.
+
+Turbo has no built-in polling, so `app/javascript/application.js` is six lines that
+reload the frame on an interval while the tab is visible. The frame's endpoint is
+`GET /live`, which goes through the `DatabaseSelector` like any other read.
 
 And two health endpoints, because the difference matters:
 
@@ -74,16 +82,17 @@ Open http://localhost:3000. You should see `writing` on `:5433` as primary and
 
 Things worth trying, in order:
 
-1. Write a ping. The page comes back saying it was routed to the **writing** role and
-   is pinned to the primary for 5 seconds. That is `delay` doing its job.
-2. Wait it out and reload. The routing flips back to **reading** on `:5434`, and the
-   ping you just wrote is there — it crossed the replication link.
+1. Write a ping. Without touching the page, the live panel switches to the **writing**
+   role: the session is pinned to the primary for 5 seconds. That is `delay` doing
+   its job.
+2. Keep watching. The panel flips back to **reading** on `:5434` on its own, and the
+   ping you just wrote is still there — it crossed the replication link.
 3. Click the accidental write link. `ActiveRecord::ReadOnlyError`, **even while you
    are pinned to the primary**: the middleware sets `prevent_writes: true` on both
    roles for a `GET`, so being on the primary buys you nothing. Every write hiding in
    a `GET` request in your real app fails exactly like this.
-4. `docker compose stop replica`, reload. The reading card goes red, and `/health`
-   starts failing. That is what your load balancer would act on.
+4. `docker compose stop replica`. The reading card goes red on the next poll, and
+   `/health` starts failing. That is what your load balancer would act on.
 
 Tear it down with `docker compose down -v` (the `-v` matters, otherwise the standby
 keeps its old base backup).

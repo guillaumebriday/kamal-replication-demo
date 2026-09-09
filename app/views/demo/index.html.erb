@@ -2,78 +2,16 @@
 
 <p class="lede">
   Served by <strong><%= @region %></strong> &middot; container <code><%= @hostname %></code>
-  &middot; <%= Time.current.utc.strftime("%H:%M:%S UTC") %>
 </p>
 
-<h2>1. Where each Active Record role landed</h2>
+<h2>Write a ping</h2>
 
 <p class="hint">
-  Two different addresses below means <code>connects_to</code> is doing its job. Each card is
-  probed explicitly, so this is the machine inventory, not the routing decision.
+  The form posts over Turbo, so nothing here reloads. The panel below refreshes itself
+  once a second: write a ping and watch it cross to the standby.
 </p>
 
-<div class="cards">
-  <% [ @writing, @reading ].each do |probe| %>
-    <div class="card <%= probe.error ? "error" : (probe.standby? ? "standby" : "primary") %>">
-      <h3><%= probe.role %></h3>
-      <% if probe.error %>
-        <p class="value">unreachable</p>
-        <p class="detail"><%= probe.error %></p>
-      <% else %>
-        <p class="value"><%= probe.address %></p>
-        <dl>
-          <dt>state</dt><dd><%= probe.label %></dd>
-          <dt>database</dt><dd><%= probe.database %></dd>
-          <dt>replay lag</dt>
-          <dd><%= probe.standby? ? "#{probe.lag_seconds.round(3)}s" : "n/a (this is a primary)" %></dd>
-        </dl>
-      <% end %>
-    </div>
-  <% end %>
-</div>
-
-<h2>2. What the primary says about its standbys</h2>
-
-<p class="hint">This is <code>pg_stat_replication</code> on the writing connection. No rows means nothing is streaming.</p>
-
-<% if @followers.any? %>
-  <table>
-    <thead>
-      <tr><th>client</th><th>state</th><th>sync_state</th><th>replay lag</th></tr>
-    </thead>
-    <tbody>
-      <% @followers.each do |follower| %>
-        <tr>
-          <td><code><%= follower.client %></code></td>
-          <td><%= follower.state %></td>
-          <td><%= follower.sync_state %></td>
-          <td><%= follower.replay_lag_seconds ? "#{follower.replay_lag_seconds.round(3)}s" : "—" %></td>
-        </tr>
-      <% end %>
-    </tbody>
-  </table>
-<% else %>
-  <p class="empty">No standby is streaming from this primary.</p>
-<% end %>
-
-<h2>3. Write here, read from over there</h2>
-
-<%= form_with url: pings_path, method: :post do |form| %>
-  <%= form.text_field :message, placeholder: "a message to write to the primary", autocomplete: "off" %>
-  <%= form.submit "Write a ping" %>
-<% end %>
-
-<p class="hint">
-  The <code>DatabaseSelector</code> routed this request to the
-  <strong><%= @selected_role %></strong> role, so the rows below came off
-  <strong><%= @selected_role == :reading ? @reading.address : @writing.address %></strong>.
-  <% if @pinned_until&.future? %>
-    This session wrote recently, so it stays pinned to the primary until
-    <strong><%= @pinned_until.utc.strftime("%H:%M:%S UTC") %></strong>
-    (<%= distance_of_time_in_words(Time.current, @pinned_until, include_seconds: true) %> left).
-    Wait it out, reload, and watch it flip back to <code>reading</code>.
-  <% end %>
-</p>
+<div id="ping-form"><%= render "demo/form" %></div>
 
 <p class="hint">
   <%= link_to "Try an accidental write during a GET", accidental_write_path %> — the thing that
@@ -81,22 +19,6 @@
   the middleware sets <code>prevent_writes</code> on both roles for a GET.
 </p>
 
-<table>
-  <thead>
-    <tr><th>id</th><th>written in</th><th>message</th><th>created at (UTC)</th></tr>
-  </thead>
-  <tbody>
-    <% @pings.each do |ping| %>
-      <tr>
-        <td><%= ping.id %></td>
-        <td><%= ping.region %></td>
-        <td><%= ping.message %></td>
-        <td><%= ping.created_at.utc.strftime("%H:%M:%S.%L") %></td>
-      </tr>
-    <% end %>
-  </tbody>
-</table>
-
-<% if @pings.empty? %>
-  <p class="empty">Nothing yet. Write a ping above.</p>
+<%= turbo_frame_tag "live", src: live_path do %>
+  <%= render "demo/live" %>
 <% end %>
