@@ -1,0 +1,29 @@
+# Two connections, one physical cluster per role.
+#
+#   primary          -> the read-write PostgreSQL (the EU box in the multi-region setup)
+#   primary_replica  -> the streaming standby (the local replica, or the US box)
+#
+# `replica: true` is what makes Active Record refuse writes on that connection and
+# skip it during `db:migrate`. Everything else is a plain URL.
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS", 5) %>
+
+development:
+  primary:
+    <<: *default
+    url: <%= ENV.fetch("DATABASE_PRIMARY_URL", "postgres://replication_demo:replication_demo@localhost:5433/replication_demo_development") %>
+  primary_replica:
+    <<: *default
+    url: <%= ENV.fetch("DATABASE_REPLICA_URL", "postgres://replication_demo:replication_demo@localhost:5434/replication_demo_development") %>
+    replica: true
+
+production:
+  primary:
+    <<: *default
+    url: <%= ENV["DATABASE_PRIMARY_URL"] %>
+  primary_replica:
+    <<: *default
+    url: <%= ENV["DATABASE_REPLICA_URL"] %>
+    replica: true

@@ -1,0 +1,34 @@
+# Post 2, US: the secondary region. Web, and a standby that only serves reads.
+#
+#   100.64.0.20  PostgreSQL standby
+#   100.64.0.21  web
+#
+# There is no `job` role here on purpose: jobs must run exactly once globally, so
+# workers live in the primary region only.
+servers:
+  web:
+    hosts:
+      - 100.64.0.21
+
+env:
+  clear:
+    APP_REGION: us
+    DATABASE_SELECTOR_DELAY: 10
+
+accessories:
+  db:
+    image: postgres:17
+    host: 100.64.0.20
+    port: "100.64.0.20:5432:5432"
+    files:
+      - config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
+    # The accessory is named `db` in both destinations, so this expands to
+    # /root/replication-demo-db/data on the US host, same as the EU one.
+    directories:
+      - data:/var/lib/postgresql/data
+    # No POSTGRES_USER / POSTGRES_DB: pg_basebackup initialized this directory.
+    cmd: >
+      postgres
+      -c hba_file=/etc/postgresql/pg_hba.conf
+      -c max_wal_senders=10
+      -c max_replication_slots=10

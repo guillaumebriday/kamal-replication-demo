@@ -1,0 +1,10 @@
+#!/bin/bash -e
+
+# NOTE: the stock Rails entrypoint runs `./bin/rails db:prepare` here. It is removed on
+# purpose: this app is deployed to more than one region against a single primary, so
+# booting web containers would race each other to run the same migration. Migrations are
+# run explicitly from the primary region instead:
+#
+#   kamal app exec -d eu --reuse "bin/rails db:migrate"
+
+exec "${@}"

@@ -1,0 +1,59 @@
+# Everything both setups share. There is no default destination on purpose: this repo
+# carries three of them, one per scenario in the blog posts.
+#
+#   -d solo   one region, one primary, one standby      (post 1)
+#   -d eu     the EU region: web + jobs + the primary   (post 2)
+#   -d us     the US region: web + the standby          (post 2)
+#
+# Kamal merges config/deploy.<destination>.yml on top of this file and names every
+# container after <service>-<destination>, so the three never collide and each one
+# gets its own image tag and its own deploy lock.
+require_destination: true
+
+service: replication-demo
+image: guillaumebriday/replication-demo
+
+registry:
+  username: guillaumebriday
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+builder:
+  arch: amd64
+  args:
+    # Same Ruby in the image as the one mise gives you locally (.tool-versions).
+    RUBY_VERSION: <%= File.read(".ruby-version").strip %>
+  # Emulating amd64 on an Apple Silicon laptop is slow. Point this at one of your
+  # (x86) servers and the build happens there instead:
+  # local: false
+  # remote: ssh://root@100.64.0.11
+
+proxy:
+  # kamal-proxy polls /up, a plain liveness check. Do NOT point it at /health:
+  # that one fails when the standby lags, which would make your deploys fail.
+  healthcheck:
+    path: /up
+  # Automatic Let's Encrypt only works when a destination has a single web host.
+  # That is true of this lab, so uncomment per destination once DNS points at it:
+  # ssl: true
+  # host: eu.example.com
+
+env:
+  clear:
+    # Larger than your real replication lag: how long a session stays pinned to the
+    # primary after it writes. Overridden per destination.
+    DATABASE_SELECTOR_DELAY: 5
+  secret:
+    - RAILS_MASTER_KEY
+    - DATABASE_PRIMARY_URL
+    - DATABASE_REPLICA_URL
+
+aliases:
+  console: app exec --interactive --reuse "bin/rails console"
+  shell: app exec --interactive --reuse "bash"
+  logs: app logs -f
+
+  # The two questions worth asking, as one command each.
+  # Usage: kamal streaming -d solo   /   kamal lag -d us
+  streaming: accessory exec db --reuse "psql -U replication_demo -d replication_demo_production -x -c 'SELECT * FROM pg_stat_replication'"
+  lag: accessory exec db --reuse "psql -U replication_demo -d replication_demo_production -c 'SELECT pg_is_in_recovery(), now() - pg_last_xact_replay_timestamp() AS lag'"

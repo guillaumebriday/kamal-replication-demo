@@ -1,0 +1,42 @@
+# Post 2, EU: the primary region. Web, and the one PostgreSQL everything writes to.
+#
+#   100.64.0.10  PostgreSQL primary
+#   100.64.0.11  web
+#
+# The post runs two web hosts and a dedicated jobs host here. Add them to `hosts`
+# when you want that; one is enough to prove the routing works, and it keeps
+# automatic Let's Encrypt available (kamal-proxy only does it for a single host).
+servers:
+  web:
+    hosts:
+      - 100.64.0.11
+
+env:
+  clear:
+    APP_REGION: eu
+    # An ocean is not a rack. Rails defaults to 2 seconds, which assumes a standby
+    # next door; take the p99 lag you measured and give yourself margin.
+    DATABASE_SELECTOR_DELAY: 10
+
+accessories:
+  db:
+    image: postgres:17
+    host: 100.64.0.10
+    port: "100.64.0.10:5432:5432"
+    env:
+      clear:
+        POSTGRES_USER: replication_demo
+        POSTGRES_DB: replication_demo_production
+      secret:
+        - POSTGRES_PASSWORD
+    files:
+      - config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
+    directories:
+      - data:/var/lib/postgresql/data
+    cmd: >
+      postgres
+      -c hba_file=/etc/postgresql/pg_hba.conf
+      -c wal_level=replica
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+      -c wal_keep_size=1GB

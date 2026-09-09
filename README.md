@@ -1,0 +1,223 @@
+# kamal-replication-demo
+
+A deliberately tiny Rails 8 app whose only job is to **prove that a PostgreSQL
+primary/standby pair set up with Kamal actually works**, in both shapes described in
+these two posts:
+
+1. [How to set up a PostgreSQL primary-replica with Kamal and Rails](https://guillaumebriday.fr/how-to-set-up-a-postgresql-primary-replica-with-kamal-and-rails) → the `solo` destination
+2. [How to deploy Rails globally with Kamal and PostgreSQL replication](https://guillaumebriday.fr/how-to-deploy-rails-globally-with-kamal-and-postgresql-replication) → the `eu` + `us` destinations
+
+PostgreSQL only. No Devise, no Solid Queue/Cache/Cable, no background jobs, no
+JavaScript. One model, one controller, one page.
+
+That page tells you, on every request:
+
+- which region served it (`APP_REGION`)
+- the **IP and port of the PostgreSQL behind each Active Record role**, so you can
+  see with your own eyes that `writing` and `reading` are two different machines
+- whether the reading side is a standby (`pg_is_in_recovery()`) and how far behind
+- what the primary thinks of its standbys (`pg_stat_replication`)
+- whether your session is currently pinned to the primary by the `DatabaseSelector`,
+  and for how long
+
+Plus two things you can trigger:
+
+- **Write a ping** → goes to the primary, appears on the standby a few ms later
+- **`/accidental-write`** → writes during a `GET`, which is what Devise's `trackable`,
+  counter caches and analytics gems do. Once the session is no longer pinned, it
+  raises `ActiveRecord::ReadOnlyError`, exactly as it will in your real app.
+
+And two health endpoints, because the difference matters:
+
+| Path      | Answers                                    | Who should poll it     |
+| --------- | ------------------------------------------ | ---------------------- |
+| `/up`     | did the app boot?                          | kamal-proxy            |
+| `/health` | is the standby caught up? (503 past 30s)   | your geo load balancer |
+
+Pointing `proxy.healthcheck.path` at `/health` would make a lagging standby fail
+your deploys. Don't.
+
+⚠️ One trap worth knowing, because this app hit it on the first run:
+`now() - pg_last_xact_replay_timestamp()` **is not replication lag**. It is the age of
+the last transaction the standby replayed, so on an idle database it grows without
+bound and a perfectly healthy region starts answering 503 after 30 quiet seconds. A
+standby that has replayed everything it received has
+`pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn()`; only when that fails does the
+timestamp mean anything. See `LAG_SQL` in `app/models/replication.rb`.
+
+## Toolchain
+
+Ruby comes from [mise](https://mise.jdx.dev), pinned in `.tool-versions`. The image
+builds against the same version: `config/deploy.yml` passes `.ruby-version` to the
+Dockerfile's `RUBY_VERSION` arg, so the two cannot drift.
+
+```bash
+mise install
+bundle install
+```
+
+## Verify the Rails half on your laptop first
+
+`compose.yml` runs a real primary and a real streaming standby locally, bootstrapped
+with the same `pg_basebackup` invocation you'll run on a server. Do this before
+spending money — every `ActiveRecord::ReadOnlyError` you're going to hit is already
+reproducible here.
+
+```bash
+docker compose up -d          # primary on 5433, standby on 5434
+bin/rails db:migrate          # runs against the primary only (replica: true skips it)
+bin/rails server
+```
+
+Open http://localhost:3000. You should see `writing` on `:5433` as primary and
+`reading` on `:5434` as standby, with a lag in milliseconds.
+
+Things worth trying, in order:
+
+1. Write a ping. The page comes back saying it was routed to the **writing** role and
+   is pinned to the primary for 5 seconds. That is `delay` doing its job.
+2. Wait it out and reload. The routing flips back to **reading** on `:5434`, and the
+   ping you just wrote is there — it crossed the replication link.
+3. Click the accidental write link. `ActiveRecord::ReadOnlyError`, **even while you
+   are pinned to the primary**: the middleware sets `prevent_writes: true` on both
+   roles for a `GET`, so being on the primary buys you nothing. Every write hiding in
+   a `GET` request in your real app fails exactly like this.
+4. `docker compose stop replica`, reload. The reading card goes red, and `/health`
+   starts failing. That is what your load balancer would act on.
+
+Tear it down with `docker compose down -v` (the `-v` matters, otherwise the standby
+keeps its old base backup).
+
+## Deploying it for real
+
+### Servers
+
+Three [OVH VPS](https://us.ovhcloud.com/vps) cover both posts if you reuse them:
+
+| Step               | Hosts                                             |
+| ------------------ | ------------------------------------------------- |
+| `solo` (post 1)    | 3 in one region: web, primary, standby            |
+| `eu` + `us` (post 2) | keep 2 of the EU ones, replace the third with a US one |
+
+You can do post 1 on two hosts by putting web next to the primary. You cannot do it
+on one: the entire point is two machines that fail independently.
+
+**Put every host on a Tailscale tailnet.** OVH VPS have no private network that
+reaches across regions, and streaming replication means opening port `5432` between
+machines — never do that on a public interface. All the addresses in this repo are
+tailnet addresses (`100.64.0.0/10`); replace them with yours. My Ansible playbook
+sets up hosts for Kamal: [kamal-ansible-manager](https://github.com/guillaumebriday/kamal-ansible-manager).
+
+### Secrets
+
+`.kamal/secrets-common` reads three values from files in your home directory. Create
+them, or swap the `$(cat ...)` for your password manager:
+
+```bash
+echo "your-docker-hub-token"   > ~/.kamal-registry-token
+openssl rand -hex 24           > ~/.replication-demo-db-password
+openssl rand -hex 24           > ~/.replication-demo-replicator-password
+```
+
+Then edit the IPs in `config/deploy.*.yml`, `.kamal/secrets.*` and
+`config/postgres/pg_hba.conf`.
+
+### 1. Boot the primary and create the replication role
+
+```bash
+kamal accessory boot db -d solo          # or -d eu
+
+kamal accessory exec db --reuse -d solo \
+  "psql -U replication_demo -d replication_demo_production \
+   -c \"CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD '$(cat ~/.replication-demo-replicator-password)'\""
+```
+
+### 2. Bootstrap the standby by hand, before Kamal touches it
+
+A standby is **not** an empty PostgreSQL that catches up. It starts from a byte-for-byte
+copy of the primary's data directory, so this happens once, manually, on the standby host.
+
+⚠️ **The destination path is `$PWD/<service>-<accessory>/data`, and the accessory name
+is not always `db`.** Kamal does *not* put the destination in that path, but it does
+put the accessory name in it:
+
+| Destination | Accessory    | Path on the standby host                  |
+| ----------- | ------------ | ----------------------------------------- |
+| `solo`      | `db_replica` | `/root/replication-demo-db_replica/data`  |
+| `us`        | `db`         | `/root/replication-demo-db/data`          |
+
+Get it wrong and the container boots on an empty directory with no `POSTGRES_USER`
+and dies on *"Database is uninitialized and superuser password is not specified"*.
+
+```bash
+ssh root@100.64.0.3          # the solo standby; use 100.64.0.20 for -d us
+
+mkdir -p /root/replication-demo-db_replica/data
+
+docker run --rm \
+  -v /root/replication-demo-db_replica/data:/var/lib/postgresql/data \
+  postgres:17 \
+  pg_basebackup \
+    -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@100.64.0.2:5432/postgres" \
+    -D /var/lib/postgresql/data \
+    -Fp -Xs -P -R -C -S replica_1
+
+# pg_basebackup ran as root, so hand the directory to postgres (uid 999) or it refuses to start
+chown -R 999:999 /root/replication-demo-db_replica/data
+chmod 0750 /root/replication-demo-db_replica/data
+```
+
+For `-d us`, the slot name is the only thing worth changing (`-S replica_us`), and it
+matters more across an ocean: without it the primary recycles WAL the standby still
+needs, and re-bootstrapping across the Atlantic is not a five minute operation.
+
+⚠️ The flip side: **a standby that stays down forever will fill the primary's disk.**
+Drop the slot with `SELECT pg_drop_replication_slot('replica_1')` if you decommission one.
+
+### 3. Boot the standby, deploy, migrate
+
+```bash
+kamal accessory boot db_replica -d solo    # -d us: kamal accessory boot db -d us
+
+kamal setup -d solo                        # first time; kamal deploy -d solo after that
+kamal app exec -d solo --reuse "bin/rails db:migrate"
+```
+
+For the two-region setup, order matters, and migrations run from the primary region
+only — the entrypoint's `db:prepare` is deleted in this repo precisely so web
+containers on two continents can't race each other to run the same migration:
+
+```bash
+kamal setup -d eu
+kamal app exec -d eu --reuse "bin/rails db:migrate"
+kamal deploy -d eu
+kamal deploy -d us
+```
+
+### 4. Check it from the outside
+
+```bash
+kamal streaming -d solo   # pg_stat_replication on the primary: one row, state=streaming
+kamal lag -d solo         # on the standby: pg_is_in_recovery() = t, lag in ms
+```
+
+Then open the web host in a browser. **Write down the lag you see under real
+traffic** — that number is what `DATABASE_SELECTOR_DELAY` has to be comfortably
+larger than. It is `5` for `solo` and `10` for `eu`/`us` in this repo; Rails' own
+default of 2 seconds assumes a standby in the same rack.
+
+For the two-region setup, load `eu` and `us` side by side. Same `PRIMARY_URL`,
+different `REPLICA_URL`, and a ping written on one side shows up on the other. That
+is the whole architecture.
+
+## What this repo deliberately does not do
+
+- **No Solid Queue / Cache / Cable.** Post 2 splits them (queue in the primary
+  region, cache and cable region-local) and that split is right, but it triples the
+  accessory count and none of it is needed to verify replication itself.
+- **No geo load balancer.** Open `eu` and `us` by IP. Cloudflare Load Balancing or
+  Route 53 latency records go in front of this; so does "just give people
+  `eu.` and `us.` hostnames", which is genuinely the right answer for a lot of apps.
+- **No automatic failover.** Promotion is `SELECT pg_promote()` on the standby, then
+  repoint `DATABASE_*_URL` and redeploy. Automating it means Patroni or repmgr plus a
+  consensus store, which is a different level of commitment.

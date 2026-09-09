@@ -1,0 +1,76 @@
+# Post 1: one region, one primary, one standby.
+#
+#   100.64.0.1   web
+#   100.64.0.2   PostgreSQL primary
+#   100.64.0.3   PostgreSQL standby
+#
+# You can collapse this onto two hosts by putting web on 100.64.0.2 next to the
+# primary. Do not collapse the two databases: the whole point is that they are two
+# machines that can fail independently.
+servers:
+  web:
+    hosts:
+      - 100.64.0.1
+
+env:
+  clear:
+    APP_REGION: solo
+    DATABASE_SELECTOR_DELAY: 5
+
+accessories:
+  db:
+    image: postgres:17
+    host: 100.64.0.2
+    # Binding the published port to one interface is what keeps PostgreSQL off the
+    # public internet. With a bare "5432:5432" Docker punches straight through your
+    # firewall and your database is on the internet within the hour.
+    port: "100.64.0.2:5432:5432"
+    env:
+      clear:
+        POSTGRES_USER: replication_demo
+        POSTGRES_DB: replication_demo_production
+      secret:
+        - POSTGRES_PASSWORD
+    files:
+      - config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
+    directories:
+      - data:/var/lib/postgresql/data
+    # Rather than maintaining a whole postgresql.conf, keep the image's own and
+    # override what replication needs with -c flags.
+    cmd: >
+      postgres
+      -c hba_file=/etc/postgresql/pg_hba.conf
+      -c wal_level=replica
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+      -c wal_keep_size=1GB
+
+  db_replica:
+    image: postgres:17
+    host: 100.64.0.3
+    port: "100.64.0.3:5432:5432"
+    files:
+      - config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
+    # ⚠️ Kamal expands this to $PWD/<service>-<accessory>/data on the host, and the
+    # accessory here is named `db_replica`, not `db`. So pg_basebackup has to land in
+    #     /root/replication-demo-db_replica/data
+    # Getting this wrong boots an empty PostgreSQL with no POSTGRES_USER and the
+    # container dies on "Database is uninitialized and superuser password is not
+    # specified". See the README, step 3.
+    directories:
+      - data:/var/lib/postgresql/data
+    # No POSTGRES_USER and no POSTGRES_DB: pg_basebackup already initialized this
+    # data directory, so the image's entrypoint skips initdb entirely.
+    #
+    # Keep these in sync with the primary. A standby refuses to start when
+    # max_connections, max_worker_processes, max_locks_per_transaction or
+    # max_prepared_transactions are lower than they were on the primary.
+    cmd: >
+      postgres
+      -c hba_file=/etc/postgresql/pg_hba.conf
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+
+aliases:
+  # This destination's standby is the `db_replica` accessory, not `db`.
+  lag: accessory exec db_replica --reuse "psql -U replication_demo -d replication_demo_production -c 'SELECT pg_is_in_recovery(), now() - pg_last_xact_replay_timestamp() AS lag'"
