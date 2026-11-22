@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
-gem "rails", "~> 8.1.3", ">= 8.1.3.1"
+gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 # The modern asset pipeline for Rails [https://github.com/rails/propshaft]
 gem "propshaft"
 # Use postgresql as the database for Active Record
@@ -23,12 +23,6 @@ gem "tzinfo-data", platforms: %i[ windows jruby ]
 
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
-
-# Pinned: json 3.0 made JSON.parse keyword-only, but ActiveSupport::JSON.decode still
-# passes its options hash positionally (activesupport 8.1.3.1). Every cookie session
-# read blows up with "wrong number of arguments (given 2, expected 1)" otherwise, which
-# in this app means every request after the first. Drop the pin once Rails ships a fix.
-gem "json", "~> 2.7"
 
 # Deploy this application anywhere as a Docker container [https://kamal-deploy.org]
 gem "kamal", require: false
