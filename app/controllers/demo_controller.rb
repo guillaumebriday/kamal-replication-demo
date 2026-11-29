@@ -21,19 +21,24 @@ class DemoController < ApplicationController
     render layout: false
   end
 
+  # A POST, so the DatabaseSelector sends it to the primary. Right after the write, ask
+  # the standby for the same row until it has it: that is the replication delay, and
+  # it is what the "last write" panel under the form shows.
   def create
-    Ping.create!(message: params[:message].presence || "hello from #{Region.current}")
-
-    flash.now[:notice] = "Written to the primary. Watch it reach the standby below."
+    @ping = Ping.create!(message: params[:message].presence || "hello from #{Region.current}")
+    @replicated_in = Replication.time_to_replica(@ping.id)
+    @writing_address = Replication.endpoint(:writing)
+    @reading_address = Replication.endpoint(:reading)
+    @delay = selector_delay
 
     respond_to do |format|
       format.turbo_stream do
         render turbo_stream: [
           turbo_stream.update("ping-form", partial: "demo/form"),
-          turbo_stream.update("flash", partial: "shared/flash")
+          turbo_stream.update("last-write", partial: "demo/last_write")
         ]
       end
-      format.html { redirect_to root_path, notice: flash.now[:notice] }
+      format.html { redirect_to root_path }
     end
   end
 
@@ -65,9 +70,14 @@ class DemoController < ApplicationController
       # the only visible effect of `delay`.
       @selected_role = ApplicationRecord.current_role
 
-      # Read through whichever role the middleware picked, so the list is literally
-      # what the standby has replayed so far.
-      @pings = Ping.order(created_at: :desc).limit(15)
+      # Each database's own view of the latest rows, side by side.
+      @primary_pings = Replication.recent_pings(:writing)
+      @replica_pings = Replication.recent_pings(:reading)
+      @delay = selector_delay
+    end
+
+    def selector_delay
+      Rails.application.config.active_record.database_selector.fetch(:delay)
     end
 
     # The DatabaseSelector::Resolver::Session stores the last write as a millisecond
@@ -76,6 +86,6 @@ class DemoController < ApplicationController
     def pinned_until
       return nil unless (timestamp = session[:last_write])
 
-      Time.at(timestamp / 1000, (timestamp % 1000) * 1000) + Rails.application.config.active_record.database_selector.fetch(:delay)
+      Time.at(timestamp / 1000, (timestamp % 1000) * 1000) + selector_delay
     end
 end

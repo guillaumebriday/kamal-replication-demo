@@ -3,12 +3,15 @@
 # The point of the whole project is that `Replication.probe(:writing)` and
 # `Replication.probe(:reading)` come back describing two different machines.
 module Replication
-  Probe = Data.define(:role, :server, :port, :database, :in_recovery, :lag_seconds, :error) do
+  Probe = Data.define(:role, :endpoint, :server, :port, :database, :in_recovery, :lag_seconds, :error) do
     def standby? = in_recovery
 
     def label = standby? ? "standby (read-only)" : "primary (read-write)"
 
-    def address = [ server, port ].compact.join(":").presence || "local socket"
+    # Prefer the host and port from the role's DATABASE_*_URL. `inet_server_addr()` is
+    # the address PostgreSQL sees itself on, which behind Docker is the container's IP
+    # on the host's own bridge network: the same 172.18.0.2 on both machines.
+    def address = endpoint || [ server, port ].compact.join(":").presence || "local socket"
   end
 
   Follower = Data.define(:client, :state, :sync_state, :replay_lag_seconds)
@@ -56,6 +59,7 @@ module Replication
 
     Probe.new(
       role: role,
+      endpoint: endpoint(role),
       server: row["server"],
       port: row["port"],
       database: row["database"],
@@ -64,7 +68,47 @@ module Replication
       error: nil
     )
   rescue StandardError => e
-    Probe.new(role: role, server: nil, port: nil, database: nil, in_recovery: nil, lag_seconds: nil, error: e.message)
+    Probe.new(role: role, endpoint: endpoint(role), server: nil, port: nil, database: nil, in_recovery: nil, lag_seconds: nil, error: e.message)
+  end
+
+  # "host:port" as configured for a role, without opening a connection.
+  def self.endpoint(role)
+    ApplicationRecord.connected_to(role: role) do
+      config = ApplicationRecord.connection_db_config.configuration_hash
+      [ config[:host], config[:port] ].compact.join(":").presence
+    end
+  rescue StandardError
+    nil
+  end
+
+  # The latest pings as one specific database sees them, read explicitly through that
+  # role. Side by side, the primary's list and the standby's list are the demo: a row
+  # shows up in the first one, then in the second one a few milliseconds later.
+  def self.recent_pings(role, limit: 6)
+    ApplicationRecord.connected_to(role: role) do
+      Ping.uncached { Ping.order(id: :desc).limit(limit).to_a }
+    end
+  rescue StandardError
+    nil
+  end
+
+  # How long a row written on the primary takes to become visible on the standby,
+  # measured from the app: poll the reading role until the row is there. It includes a
+  # network round trip per poll, so it is an upper bound, which is fine for a demo.
+  # nil if it did not show up within `timeout` seconds.
+  def self.time_to_replica(ping_id, timeout: 3.0)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    loop do
+      # uncached: the query cache would otherwise answer every poll after the first one.
+      found = ApplicationRecord.connected_to(role: :reading) { Ping.uncached { Ping.exists?(ping_id) } }
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+      return elapsed if found
+      return nil if elapsed > timeout
+
+      sleep 0.002
+    end
   end
 
   def self.followers

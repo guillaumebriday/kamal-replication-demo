@@ -1,83 +1,58 @@
-<h2>1. Where each Active Record role landed<span class="tick"><%= Time.current.utc.strftime("%H:%M:%S UTC") %></span></h2>
+<% pinned = @pinned_until&.future? %>
+<% reading_from = @selected_role == :reading ? @reading : @writing %>
 
-<p class="hint">
-  Two different addresses below means <code>connects_to</code> is doing its job. Each card is
-  probed explicitly, so this is the machine inventory, not the routing decision.
+<p class="reading-from role-bg-<%= @selected_role %>">
+  <span class="tick"><%= Time.current.utc.strftime("%H:%M:%S UTC") %></span>
+  This page reads from the <strong><%= @selected_role == :reading ? "replica" : "primary" %></strong>
+  <code><%= reading_from.address %></code>.
+  <% if pinned %>
+    You just wrote, so the <code>DatabaseSelector</code> keeps you on the primary for
+    <strong><%= (@pinned_until - Time.current).ceil %> s</strong> more.
+  <% elsif @selected_role == :reading %>
+    Every <code>GET</code> goes there unless you wrote in the last <%= @delay.to_i %> s.
+  <% end %>
 </p>
 
-<div class="cards">
-  <% [ @writing, @reading ].each do |probe| %>
+<div class="columns">
+  <% [ [ "Primary", "writing", @writing, @primary_pings ], [ "Replica", "reading", @reading, @replica_pings ] ].each do |title, role, probe, pings| %>
     <div class="card <%= probe.error ? "error" : (probe.standby? ? "standby" : "primary") %>">
-      <h3><%= probe.role %></h3>
+      <h3><%= title %> <span class="role-<%= role %>">(<%= role %> role)</span></h3>
+      <p class="value"><%= probe.address %></p>
       <% if probe.error %>
-        <p class="value">unreachable</p>
-        <p class="detail"><%= probe.error %></p>
+        <p class="detail">unreachable: <%= probe.error %></p>
       <% else %>
-        <p class="value"><%= probe.address %></p>
-        <dl>
-          <dt>state</dt><dd><%= probe.label %></dd>
-          <dt>database</dt><dd><%= probe.database %></dd>
-          <dt>replay lag</dt>
-          <dd><%= probe.standby? ? "#{probe.lag_seconds.round(3)}s" : "n/a (this is a primary)" %></dd>
-        </dl>
+        <p class="detail">
+          <%= probe.label %><% if probe.standby? %> &middot; <%= (probe.lag_seconds * 1000).round %> ms behind<% end %>
+        </p>
+      <% end %>
+
+      <% if pings.nil? %>
+        <p class="empty">Couldn't read the pings.</p>
+      <% elsif pings.empty? %>
+        <p class="empty">No pings yet.</p>
+      <% else %>
+        <ol class="pings">
+          <% pings.each do |ping| %>
+            <li class="<%= "fresh" if ping.created_at > 10.seconds.ago %>">
+              <span class="ping-id">#<%= ping.id %></span>
+              <span class="ping-message"><%= ping.message %></span>
+              <span class="ping-time"><%= ping.created_at.utc.strftime("%H:%M:%S") %></span>
+            </li>
+          <% end %>
+        </ol>
       <% end %>
     </div>
   <% end %>
 </div>
 
-<h2>2. What the primary says about its standbys</h2>
-
-<p class="hint">This is <code>pg_stat_replication</code> on the writing connection. No rows means nothing is streaming.</p>
-
-<% if @followers.any? %>
-  <table>
-    <thead>
-      <tr><th>client</th><th>state</th><th>sync_state</th><th>replay lag</th></tr>
-    </thead>
-    <tbody>
-      <% @followers.each do |follower| %>
-        <tr>
-          <td><code><%= follower.client %></code></td>
-          <td><%= follower.state %></td>
-          <td><%= follower.sync_state %></td>
-          <td><%= follower.replay_lag_seconds ? "#{follower.replay_lag_seconds.round(3)}s" : "—" %></td>
-        </tr>
-      <% end %>
-    </tbody>
-  </table>
-<% else %>
-  <p class="empty">No standby is streaming from this primary.</p>
-<% end %>
-
-<h2>3. What this request read, and from where</h2>
-
-<p class="hint">
-  The <code>DatabaseSelector</code> routed this poll to the
-  <strong class="role-<%= @selected_role %>"><%= @selected_role %></strong> role, so the rows below
-  came off <strong><%= @selected_role == :reading ? @reading.address : @writing.address %></strong>.
-  <% if @pinned_until&.future? %>
-    This session wrote recently, so it stays pinned to the primary until
-    <strong><%= @pinned_until.utc.strftime("%H:%M:%S UTC") %></strong>. Watch it flip back to
-    <code>reading</code> on its own.
+<p class="streaming hint">
+  <% if @followers.any? %>
+    <% @followers.each do |follower| %>
+      The primary streams to <code><%= follower.client %></code>: <%= follower.state %>, <%= follower.sync_state %>,
+      replay lag <%= follower.replay_lag_seconds ? "#{(follower.replay_lag_seconds * 1000).round} ms" : "0 ms" %>
+      <span class="aside">(<code>pg_stat_replication</code>)</span>.
+    <% end %>
+  <% else %>
+    <strong>No standby is streaming from the primary</strong> (<code>pg_stat_replication</code> is empty).
   <% end %>
 </p>
-
-<table>
-  <thead>
-    <tr><th>id</th><th>written in</th><th>message</th><th>created at (UTC)</th></tr>
-  </thead>
-  <tbody>
-    <% @pings.each do |ping| %>
-      <tr>
-        <td><%= ping.id %></td>
-        <td><%= ping.region %></td>
-        <td><%= ping.message %></td>
-        <td><%= ping.created_at.utc.strftime("%H:%M:%S.%L") %></td>
-      </tr>
-    <% end %>
-  </tbody>
-</table>
-
-<% if @pings.empty? %>
-  <p class="empty">Nothing yet. Write a ping above.</p>
-<% end %>

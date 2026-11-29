@@ -1,24 +1,23 @@
-<h1>Kamal PostgreSQL replication demo</h1>
+<header class="top">
+  <h1>Kamal PostgreSQL replication demo</h1>
+  <p class="lede">Region <strong><%= @region %></strong> &middot; container <code><%= @hostname %></code></p>
+</header>
 
-<p class="lede">
-  Served by <strong><%= @region %></strong> &middot; container <code><%= @hostname %></code>
-</p>
-
-<h2>Write a ping</h2>
-
-<p class="hint">
-  The form posts over Turbo, so nothing here reloads. The panel below refreshes itself
-  once a second: write a ping and watch it cross to the standby.
-</p>
-
-<div id="ping-form"><%= render "demo/form" %></div>
-
-<p class="hint">
-  <%= link_to "Try an accidental write during a GET", accidental_write_path %> — the thing that
-  breaks the day you turn replicas on. It raises even while you are pinned to the primary:
-  the middleware sets <code>prevent_writes</code> on both roles for a GET.
-</p>
+<section class="write">
+  <div id="ping-form"><%= render "demo/form" %></div>
+  <div id="last-write"><%= render "demo/last_write" %></div>
+</section>
 
 <%= turbo_frame_tag "live", src: live_path do %>
   <%= render "demo/live" %>
 <% end %>
+
+<section class="more">
+  <h2>The write hiding in a GET</h2>
+  <p class="hint">
+    <%= link_to "Try an accidental write during a GET", accidental_write_path %>, like Devise's
+    <code>trackable</code> or a counter cache would. It raises <code>ActiveRecord::ReadOnlyError</code>,
+    even while you are pinned to the primary: the middleware sets <code>prevent_writes</code> on both
+    roles for every GET.
+  </p>
+</section>

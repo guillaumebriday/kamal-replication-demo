@@ -1,0 +1,30 @@
+<% if @ping %>
+  <ol class="steps">
+    <li class="done">
+      <span class="step-title">Written to the primary</span>
+      Ping <strong>#<%= @ping.id %></strong> went to <code><%= @writing_address %></code>, because a
+      <code>POST</code> always uses the <span class="role-writing">writing</span> role.
+    </li>
+    <% if @replicated_in %>
+      <li class="done">
+        <span class="step-title">Copied to the replica in <%= (@replicated_in * 1000).round %> ms</span>
+        Streaming replication replayed it on <code><%= @reading_address %></code>. Nobody had to write it twice.
+      </li>
+    <% else %>
+      <li class="waiting">
+        <span class="step-title">Not on the replica after 3 s</span>
+        <code><%= @reading_address %></code> hasn't replayed it yet. Is the standby streaming?
+      </li>
+    <% end %>
+    <li class="done">
+      <span class="step-title">Your next pages read from the primary for <%= @delay.to_i %> s</span>
+      So you see your own ping even if the replica were late. Then you go back to the replica.
+      Watch the banner below.
+    </li>
+  </ol>
+<% else %>
+  <p class="hint">
+    Write a ping: it goes to the <span class="role-writing">primary</span>, gets streamed to the
+    <span class="role-reading">replica</span>, and both columns below show it.
+  </p>
+<% end %>
