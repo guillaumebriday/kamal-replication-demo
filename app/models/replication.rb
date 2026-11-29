@@ -97,6 +97,10 @@ module Replication
   # network round trip per poll, so it is an upper bound, which is fine for a demo.
   # nil if it did not show up within `timeout` seconds.
   def self.time_to_replica(ping_id, timeout: 3.0)
+    # Open the reading connection before starting the clock, or the first poll pays for
+    # a TCP handshake and SCRAM authentication and the demo reports 30 ms instead of 3.
+    ApplicationRecord.connected_to(role: :reading) { ApplicationRecord.connection.verify! }
+
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     loop do
