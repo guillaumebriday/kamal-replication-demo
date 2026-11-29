@@ -11,10 +11,13 @@
 require_destination: true
 
 service: replication-demo
-image: guillaumebriday/replication-demo
+image: replication-demo/replication-demo
 
+# Scaleway Container Registry: the username is literally "nologin" and the password
+# is a Scaleway API secret key (see .kamal/secrets-common).
 registry:
-  username: guillaumebriday
+  server: rg.fr-par.scw.cloud
+  username: nologin
   password:
     - KAMAL_REGISTRY_PASSWORD
 

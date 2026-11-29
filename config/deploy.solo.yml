@@ -1,16 +1,22 @@
-# Post 1: one region, one primary, one standby.
+# Post 1: one region, one primary, one standby. Three Scaleway DEV1-S in fr-par-1,
+# on a Scaleway Private Network (172.16.0.0/22). Kamal SSHes in over the public IPs,
+# PostgreSQL only ever listens on the private ones.
 #
-#   100.64.0.1   web
-#   100.64.0.2   PostgreSQL primary
-#   100.64.0.3   PostgreSQL standby
+#   public            private
+#   51.15.241.168     172.16.0.2   web
+#   51.15.199.123     172.16.0.3   PostgreSQL primary
+#   163.172.176.218   172.16.0.4   PostgreSQL standby
 #
-# You can collapse this onto two hosts by putting web on 100.64.0.2 next to the
-# primary. Do not collapse the two databases: the whole point is that they are two
+# You can collapse this onto two hosts by putting web next to the primary. Do not collapse the two databases: the whole point is that they are two
 # machines that can fail independently.
 servers:
   web:
     hosts:
-      - 100.64.0.1
+      - 51.15.241.168
+
+proxy:
+  ssl: true
+  host: kamal-replication-demo.guillaumebriday.fr
 
 env:
   clear:
@@ -20,11 +26,11 @@ env:
 accessories:
   db:
     image: postgres:19
-    host: 100.64.0.2
+    host: 51.15.199.123
     # Binding the published port to one interface is what keeps PostgreSQL off the
     # public internet. With a bare "5432:5432" Docker punches straight through your
     # firewall and your database is on the internet within the hour.
-    port: "100.64.0.2:5432:5432"
+    port: "172.16.0.3:5432:5432"
     env:
       clear:
         POSTGRES_USER: replication_demo
@@ -47,8 +53,8 @@ accessories:
 
   db_replica:
     image: postgres:19
-    host: 100.64.0.3
-    port: "100.64.0.3:5432:5432"
+    host: 163.172.176.218
+    port: "172.16.0.4:5432:5432"
     files:
       - config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
     # ⚠️ Kamal expands this to $PWD/<service>-<accessory>/data on the host, and the
