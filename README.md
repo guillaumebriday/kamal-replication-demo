@@ -7,6 +7,9 @@ these two posts:
 1. [How to set up a PostgreSQL primary-replica with Kamal and Rails](https://guillaumebriday.fr/how-to-set-up-a-postgresql-primary-replica-with-kamal-and-rails) → the `solo` destination
 2. [How to deploy Rails globally with Kamal and PostgreSQL replication](https://guillaumebriday.fr/how-to-deploy-rails-globally-with-kamal-and-postgresql-replication) → the `eu` + `us` destinations
 
+The `solo` destination runs live at
+**https://kamal-replication-demo.guillaumebriday.fr**.
+
 PostgreSQL only. No Devise, no Solid Queue/Cache/Cable, no background jobs. One model,
 one controller, one page. The only JavaScript is Turbo, served over importmap: no
 bundler, no node, nothing to build.
@@ -101,32 +104,56 @@ keeps its old base backup).
 
 ### Servers
 
-Three [OVH VPS](https://us.ovhcloud.com/vps) cover both posts if you reuse them:
-
-| Step               | Hosts                                             |
-| ------------------ | ------------------------------------------------- |
-| `solo` (post 1)    | 3 in one region: web, primary, standby            |
+| Step                 | Hosts                                                  |
+| -------------------- | ------------------------------------------------------ |
+| `solo` (post 1)      | 3 in one region: web, primary, standby                 |
 | `eu` + `us` (post 2) | keep 2 of the EU ones, replace the third with a US one |
 
 You can do post 1 on two hosts by putting web next to the primary. You cannot do it
 on one: the entire point is two machines that fail independently.
 
-**Put every host on a Tailscale tailnet.** OVH VPS have no private network that
-reaches across regions, and streaming replication means opening port `5432` between
-machines — never do that on a public interface. All the addresses in this repo are
-tailnet addresses (`100.64.0.0/10`); replace them with yours. My Ansible playbook
-sets up hosts for Kamal: [kamal-ansible-manager](https://github.com/guillaumebriday/kamal-ansible-manager).
+Streaming replication means opening port `5432` between machines, and that must
+never happen on a public interface. Every accessory publishes its port on a private
+address only (`port: "172.16.0.3:5432:5432"`, never `"5432:5432"`), so the database
+hosts need a private network between them.
+
+**`solo` runs on Scaleway**: three `DEV1-S` in `fr-par-1`, attached to a Scaleway
+Private Network (`172.16.0.0/22`). Kamal SSHes in over the public IPs, PostgreSQL only
+listens on the private ones, and an instance security group only lets `22`, `80` and
+`443` in. A Private Network stays inside one region, though.
+
+**`eu` + `us` need a Tailscale tailnet** for that reason: no provider's private
+network reaches across an ocean. Those destinations use tailnet addresses
+(`100.64.0.0/10`); replace them with yours.
+
+Either way, my Ansible playbook sets up the hosts for Kamal (Docker, ufw, fail2ban,
+swap): [kamal-ansible-manager](https://github.com/guillaumebriday/kamal-ansible-manager).
 
 ### Secrets
 
-`.kamal/secrets-common` reads three values from files in your home directory. Create
-them, or swap the `$(cat ...)` for your password manager:
+The image goes to the Scaleway Container Registry (`rg.fr-par.scw.cloud`), whose
+username is literally `nologin` and whose password is a Scaleway API secret key.
+`.kamal/secrets-common` reads it from your `scw` CLI config, so a logged-in `scw` is
+all it takes. Using another registry means changing `image` and `registry` in
+`config/deploy.yml`.
+
+The two PostgreSQL passwords are read from files in your home directory. Create them,
+or swap the `$(cat ...)` for your password manager:
 
 ```bash
-echo "your-docker-hub-token"   > ~/.kamal-registry-token
-openssl rand -hex 24           > ~/.replication-demo-db-password
-openssl rand -hex 24           > ~/.replication-demo-replicator-password
+openssl rand -hex 24 > ~/.replication-demo-db-password
+openssl rand -hex 24 > ~/.replication-demo-replicator-password
 ```
+
+⚠️ Kamal parses each `.kamal/secrets*` file **on its own**: a variable defined in
+`secrets-common` is empty in `secrets.<destination>`. That's why the database URLs
+read the password file again instead of using `$POSTGRES_PASSWORD`. Get it wrong and
+the app boots fine, `/up` is green, and every page fails with
+`fe_sendauth: no password supplied`.
+
+`config/master.key` is not in the repo. If you don't have it, delete
+`config/credentials.yml.enc` and run `EDITOR=true bin/rails credentials:edit` to get a
+new pair: the app only needs `secret_key_base` from it.
 
 Then edit the IPs in `config/deploy.*.yml`, `.kamal/secrets.*` and
 `config/postgres/pg_hba.conf`.
@@ -159,7 +186,7 @@ Get it wrong and the container boots on an empty directory with no `POSTGRES_USE
 and dies on *"Database is uninitialized and superuser password is not specified"*.
 
 ```bash
-ssh root@100.64.0.3          # the solo standby; use 100.64.0.20 for -d us
+ssh root@163.172.176.218     # the solo standby (public IP); use 100.64.0.20 for -d us
 
 mkdir -p /root/replication-demo-db_replica/data
 
@@ -167,7 +194,7 @@ docker run --rm \
   -v /root/replication-demo-db_replica/data:/var/lib/postgresql \
   postgres:19 \
   pg_basebackup \
-    -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@100.64.0.2:5432/postgres" \
+    -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@172.16.0.3:5432/postgres" \
     -D /var/lib/postgresql/19/docker \
     -Fp -Xs -P -R -C -S replica_1
 
@@ -176,9 +203,10 @@ chown -R 999:999 /root/replication-demo-db_replica/data
 chmod 0750 /root/replication-demo-db_replica/data/19/docker
 ```
 
-For `-d us`, the slot name is the only thing worth changing (`-S replica_us`), and it
-matters more across an ocean: without it the primary recycles WAL the standby still
-needs, and re-bootstrapping across the Atlantic is not a five minute operation.
+For `-d us`, connect `pg_basebackup` to the primary's tailnet address (`100.64.0.10`)
+and give the slot its own name (`-S replica_us`). The slot matters even more across
+an ocean: without it the primary recycles WAL the standby still needs, and
+re-bootstrapping across the Atlantic is not a five minute operation.
 
 ⚠️ The flip side: **a standby that stays down forever will fill the primary's disk.**
 Drop the slot with `SELECT pg_drop_replication_slot('replica_1')` if you decommission one.
