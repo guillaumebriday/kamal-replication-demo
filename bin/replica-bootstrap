@@ -5,11 +5,12 @@
 # the same flags on purpose.
 set -e
 
-DATA_DIR="${PGDATA:-/var/lib/postgresql/data}"
+DATA_DIR="${PGDATA:-/var/lib/postgresql/19/docker}"
 
 if [ ! -s "$DATA_DIR/PG_VERSION" ]; then
   echo "==> Standby data directory is empty, taking a base backup from the primary"
 
+  mkdir -p "$DATA_DIR"
   rm -rf "${DATA_DIR:?}"/*
 
   # -R  writes standby.signal + primary_conninfo, which is what makes this copy boot

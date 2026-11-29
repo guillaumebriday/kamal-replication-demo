@@ -164,16 +164,16 @@ ssh root@100.64.0.3          # the solo standby; use 100.64.0.20 for -d us
 mkdir -p /root/replication-demo-db_replica/data
 
 docker run --rm \
-  -v /root/replication-demo-db_replica/data:/var/lib/postgresql/data \
-  postgres:17 \
+  -v /root/replication-demo-db_replica/data:/var/lib/postgresql \
+  postgres:19 \
   pg_basebackup \
     -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@100.64.0.2:5432/postgres" \
-    -D /var/lib/postgresql/data \
+    -D /var/lib/postgresql/19/docker \
     -Fp -Xs -P -R -C -S replica_1
 
 # pg_basebackup ran as root, so hand the directory to postgres (uid 999) or it refuses to start
 chown -R 999:999 /root/replication-demo-db_replica/data
-chmod 0750 /root/replication-demo-db_replica/data
+chmod 0750 /root/replication-demo-db_replica/data/19/docker
 ```
 
 For `-d us`, the slot name is the only thing worth changing (`-S replica_us`), and it
