@@ -5,10 +5,7 @@ primary/standby pair set up with Kamal actually works**, in both shapes describe
 these two posts:
 
 1. [How to set up a PostgreSQL primary-replica with Kamal and Rails](https://guillaumebriday.fr/how-to-set-up-a-postgresql-primary-replica-with-kamal-and-rails) → the `solo` destination
-2. [How to deploy Rails globally with Kamal and PostgreSQL replication](https://guillaumebriday.fr/how-to-deploy-rails-globally-with-kamal-and-postgresql-replication) → the `eu` + `us` destinations
-
-The `solo` destination runs live at
-**https://kamal-replication-demo.guillaumebriday.fr**.
+2. How to deploy Rails globally with Kamal and PostgreSQL replication (coming soon) → the `eu` + `us` destinations
 
 PostgreSQL only. No Devise, no Solid Queue/Cache/Cable, no background jobs. One model,
 one controller, one page. The only JavaScript is Turbo, served over importmap: no
@@ -114,13 +111,13 @@ on one: the entire point is two machines that fail independently.
 
 Streaming replication means opening port `5432` between machines, and that must
 never happen on a public interface. Every accessory publishes its port on a private
-address only (`port: "172.16.0.3:5432:5432"`, never `"5432:5432"`), so the database
+address only (`port: "192.168.0.2:5432:5432"`, never `"5432:5432"`), so the database
 hosts need a private network between them.
 
-**`solo` runs on Scaleway**: three `DEV1-S` in `fr-par-1`, attached to a Scaleway
-Private Network (`172.16.0.0/22`). Kamal SSHes in over the public IPs, PostgreSQL only
-listens on the private ones, and an instance security group only lets `22`, `80` and
-`443` in. A Private Network stays inside one region, though.
+**`solo` needs three servers on the same private network** (`192.168.0.0/24` in the
+config, replace the addresses with yours). PostgreSQL only listens on it, so only `22`,
+`80` and `443` need to be open to the internet. A private network stays inside one
+region, though.
 
 **`eu` + `us` need a Tailscale tailnet** for that reason: no provider's private
 network reaches across an ocean. Those destinations use tailnet addresses
@@ -186,7 +183,7 @@ Get it wrong and the container boots on an empty directory with no `POSTGRES_USE
 and dies on *"Database is uninitialized and superuser password is not specified"*.
 
 ```bash
-ssh root@163.172.176.218     # the solo standby (public IP); use 100.64.0.20 for -d us
+ssh root@192.168.0.3         # the solo standby; use 100.64.0.20 for -d us
 
 mkdir -p /root/replication-demo-db_replica/data
 
@@ -194,7 +191,7 @@ docker run --rm \
   -v /root/replication-demo-db_replica/data:/var/lib/postgresql \
   postgres:19 \
   pg_basebackup \
-    -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@172.16.0.3:5432/postgres" \
+    -d "postgresql://replicator:THE-REPLICATOR-PASSWORD@192.168.0.2:5432/postgres" \
     -D /var/lib/postgresql/19/docker \
     -Fp -Xs -P -R -C -S replica_1
 
